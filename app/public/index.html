@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Demo Shop</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; color: #1f2328; }
+    form, section { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; margin: 8px 0 4px; }
+    input, select, button { font: inherit; padding: 6px 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 6px; border-bottom: 1px solid #eaeef2; }
+    .error { color: #cf222e; min-height: 1.2em; }
+    .status-NEW { color: #1a7f37; } .status-CANCELLED { color: #6e7781; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Demo Shop</h1>
+
+  <form id="login-form" data-testid="login-form">
+    <h2>Sign in</h2>
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password">
+    <p class="error" role="alert" id="login-error"></p>
+    <button type="submit">Sign in</button>
+  </form>
+
+  <div id="shop" hidden>
+    <p>Signed in. <button id="logout" type="button">Sign out</button></p>
+    <form id="order-form" data-testid="order-form">
+      <h2>New order</h2>
+      <label for="product">Product</label>
+      <select id="product" name="product"></select>
+      <label for="quantity">Quantity</label>
+      <input id="quantity" name="quantity" type="number" value="1" min="1" max="100">
+      <p class="error" role="alert" id="order-error"></p>
+      <button type="submit">Place order</button>
+    </form>
+    <section>
+      <h2>My orders</h2>
+      <table aria-label="My orders">
+        <thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Total</th><th>Status</th><th></th></tr></thead>
+        <tbody id="orders"></tbody>
+      </table>
+    </section>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const token = () => localStorage.getItem('token');
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+
+async function render() {
+  const signedIn = Boolean(token());
+  $('login-form').hidden = signedIn;
+  $('shop').hidden = !signedIn;
+  if (!signedIn) return;
+  try {
+    const [products, orders] = await Promise.all([api('/api/products'), api('/api/orders')]);
+    $('product').innerHTML = products.map((p) => `<option value="${p.id}">${p.name} - $${p.price.toFixed(2)}</option>`).join('');
+    $('orders').innerHTML = orders.map((o) => `
+      <tr data-order-id="${o.id}">
+        <td>${o.id}</td><td>${o.productName}</td><td>${o.quantity}</td><td>$${o.total.toFixed(2)}</td>
+        <td class="status-${o.status}">${o.status}</td>
+        <td>${o.status === 'NEW' ? `<button type="button" data-cancel="${o.id}">Cancel</button>` : ''}</td>
+      </tr>`).join('');
+  } catch {
+    localStorage.removeItem('token');
+    render();
+  }
+}
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('login-error').textContent = '';
+  try {
+    const { token } = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: $('username').value, password: $('password').value }),
+    });
+    localStorage.setItem('token', token);
+    render();
+  } catch (err) {
+    $('login-error').textContent = err.message;
+  }
+});
+
+$('order-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('order-error').textContent = '';
+  try {
+    await api('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({ productId: Number($('product').value), quantity: Number($('quantity').value) }),
+    });
+    render();
+  } catch (err) {
+    $('order-error').textContent = err.message;
+  }
+});
+
+$('orders').addEventListener('click', async (e) => {
+  const id = e.target.dataset.cancel;
+  if (!id) return;
+  await api(`/api/orders/${id}/cancel`, { method: 'POST' });
+  render();
+});
+
+$('logout').addEventListener('click', () => { localStorage.removeItem('token'); render(); });
+render();
+</script>
+</body>
+</html>
